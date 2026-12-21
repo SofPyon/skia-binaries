@@ -9,16 +9,35 @@ source "${ROOT_DIR}/skia.lock"
 APPLE_SLICES=(iphoneos-arm64 iphonesimulator-arm64 iphonesimulator-x86_64 xros-arm64 xrsimulator-arm64
   macosx-arm64 macosx-x86_64 maccatalyst-arm64 maccatalyst-x86_64)
 LINUX_SLICES=(linux-arm64 linux-x64)
+WINDOWS_SLICES=(windows-arm64 windows-x64)
 
 SLICE="${1:-}"
 if [ -z "${SLICE}" ]; then
   echo "usage: $0 <slice>" >&2
-  echo "  Apple slices: ${APPLE_SLICES[*]}" >&2
-  echo "  Linux slices: ${LINUX_SLICES[*]} (built inside Docker when run on macOS)" >&2
+  echo "  Apple slices:   ${APPLE_SLICES[*]}" >&2
+  echo "  Linux slices:   ${LINUX_SLICES[*]} (built inside Docker when run on macOS)" >&2
+  echo "  Windows slices: ${WINDOWS_SLICES[*]} (built on Windows)" >&2
   exit 1
 fi
 
 HOST_OS="$(uname -s)"
+
+if [[ "${SLICE}" == windows-* ]]; then
+  PYTHON_BIN=""
+  for candidate in "${PYTHON:-}" python3 python; do
+    [ -n "${candidate}" ] || continue
+    if command -v "${candidate}" >/dev/null 2>&1 &&
+      "${candidate}" -c 'import sys; sys.exit(0 if sys.version_info[0] >= 3 else 1)' >/dev/null 2>&1; then
+      PYTHON_BIN="$(command -v "${candidate}")"
+      break
+    fi
+  done
+  if [ -z "${PYTHON_BIN}" ]; then
+    echo "ERROR: Python 3 not found" >&2
+    exit 1
+  fi
+  exec "${PYTHON_BIN}" "${SCRIPT_DIR}/build-windows-slice.py" "${SLICE}"
+fi
 
 # Linux slices are built inside a container so the archives match the glibc / libstdc++ of the
 # Swift Docker image consumers build against (see docker/Dockerfile). On a Linux host the

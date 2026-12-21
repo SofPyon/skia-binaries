@@ -95,18 +95,46 @@ echo "== Checking out ${MONO_SKIA_COMMIT} =="
 git -C "${SKIA_DIR}" fetch origin "${MONO_SKIA_COMMIT}" || true
 git -C "${SKIA_DIR}" checkout --detach "${MONO_SKIA_COMMIT}"
 
-echo "== Syncing dependencies (git-sync-deps) =="
-(
-  cd "${SKIA_DIR}"
-  GIT_SYNC_DEPS_QUIET=1 python3 tools/git-sync-deps
-)
+find_python() {
+  local candidate
+  for candidate in "${PYTHON:-}" python3 python; do
+    [ -n "${candidate}" ] || continue
+    if command -v "${candidate}" >/dev/null 2>&1 &&
+      "${candidate}" -c 'import sys; sys.exit(0 if sys.version_info[0] >= 3 else 1)' >/dev/null 2>&1; then
+      command -v "${candidate}"
+      return 0
+    fi
+  done
+  echo "ERROR: Python 3 not found" >&2
+  return 1
+}
+PYTHON_BIN="$(find_python)"
 
-echo "== Fetching gn and ninja =="
-(
-  cd "${SKIA_DIR}"
-  bin/fetch-gn
-  bin/fetch-ninja
-)
+echo "== Syncing dependencies (git-sync-deps) =="
+case "$(uname -s)" in
+  MINGW* | MSYS* | CYGWIN*)
+    # tools/git-sync-deps runs bin/fetch-gn at the end, which 404s on Windows ARM64 because
+    # CIPD only publishes windows-amd64 gn binaries. Invoke git_sync_deps() directly here;
+    # scripts/build-windows-slice.py fetches the pinned gn.exe and ninja.exe revisions itself.
+    (
+      cd "${SKIA_DIR}"
+      "${PYTHON_BIN}" -c "import importlib.machinery, importlib.util; loader = importlib.machinery.SourceFileLoader('git_sync_deps', 'tools/git-sync-deps'); spec = importlib.util.spec_from_loader('git_sync_deps', loader); mod = importlib.util.module_from_spec(spec); loader.exec_module(mod); mod.git_sync_deps(mod.DEFAULT_DEPS_PATH, [], True, False)"
+    )
+    ;;
+  *)
+    (
+      cd "${SKIA_DIR}"
+      GIT_SYNC_DEPS_QUIET=1 "${PYTHON_BIN}" tools/git-sync-deps
+    )
+
+    echo "== Fetching gn and ninja =="
+    (
+      cd "${SKIA_DIR}"
+      bin/fetch-gn
+      bin/fetch-ninja
+    )
+    ;;
+esac
 
 echo "== Verifying milestone =="
 MILESTONE_HEADER="${SKIA_DIR}/include/core/SkMilestone.h"

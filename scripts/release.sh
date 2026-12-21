@@ -49,6 +49,8 @@ REQUIRED_FILES=(
   "${DIST_DIR}/libHarfBuzzSharp.xcframework.zip"
   "${DIST_DIR}/libSkiaSharp-linux.artifactbundle.zip"
   "${DIST_DIR}/libHarfBuzzSharp-linux.artifactbundle.zip"
+  "${DIST_DIR}/libSkiaSharp-windows.artifactbundle.zip"
+  "${DIST_DIR}/libHarfBuzzSharp-windows.artifactbundle.zip"
   "${DIST_DIR}/skiasharp-linux-arm64.tar.gz"
   "${DIST_DIR}/skiasharp-linux-x64.tar.gz"
   "${DIST_DIR}/CHECKSUMS.txt"
@@ -57,15 +59,16 @@ REQUIRED_FILES=(
 )
 for f in "${REQUIRED_FILES[@]}"; do
   if [ ! -f "${f}" ]; then
-    echo "ERROR: missing ${f} - run scripts/make-xcframework.sh, scripts/make-linux-bundle.sh, scripts/make-linux-artifactbundle.sh and scripts/collect-licenses.sh first" >&2
+    echo "ERROR: missing ${f} - run scripts/make-xcframework.sh, scripts/make-linux-bundle.sh, scripts/make-linux-artifactbundle.sh, scripts/make-windows-artifactbundle.sh and scripts/collect-licenses.sh first" >&2
     exit 1
   fi
 done
 
 RELEASE_NOTES="${DIST_DIR}/RELEASE-NOTES.md"
 cat > "${RELEASE_NOTES}" <<EOF
-Prebuilt Skia (SkiaSharp C API) static libraries: xcframeworks for Apple platforms, and
-SwiftPM artifact bundles plus pkg-config tarballs for Linux.
+Prebuilt Skia (SkiaSharp C API) static libraries: xcframeworks for Apple platforms,
+SwiftPM artifact bundles plus pkg-config tarballs for Linux, and SwiftPM artifact bundles
+for Windows.
 
 - Skia commit: ${MONO_SKIA_COMMIT} (mono/skia, milestone ${SKIA_MILESTONE})
 - xcframework libraries: iphoneos (arm64), iphonesimulator (arm64, x86_64), xros (arm64),
@@ -78,6 +81,10 @@ SwiftPM artifact bundles plus pkg-config tarballs for Linux.
   and headers with pkg-config files, for build systems other than SwiftPM)
 - Both Linux forms are built on swift:6.4-noble, see docker/Dockerfile; fontconfig is linked
   from the system
+- Windows artifact bundles: libSkiaSharp-windows.artifactbundle.zip,
+  libHarfBuzzSharp-windows.artifactbundle.zip (SE-0482 \`staticLibrary\` artifacts for a SwiftPM
+  \`binaryTarget\`, one variant per architecture: aarch64-unknown-windows-msvc,
+  x86_64-unknown-windows-msvc; raster-only with DirectWrite and XPS, built with /MD)
 - Minimum OS versions: iOS ${MIN_IOS}, macOS ${MIN_MACOS}, visionOS ${MIN_VISIONOS},
   Mac Catalyst ${MIN_MACCATALYST}
 

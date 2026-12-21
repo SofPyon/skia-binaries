@@ -1,9 +1,9 @@
 # skia-binaries
 
 Prebuilt Skia (SkiaSharp C API) static libraries: xcframeworks for Apple
-platforms (iOS, iOS Simulator, visionOS, visionOS Simulator, macOS, Mac Catalyst)
-and, for Linux (arm64, x86_64), both SwiftPM artifact bundles and pkg-config
-tarballs.
+platforms (iOS, iOS Simulator, visionOS, visionOS Simulator, macOS, Mac Catalyst),
+both SwiftPM artifact bundles and pkg-config tarballs for Linux (arm64, x86_64),
+and SwiftPM artifact bundles for Windows (arm64, x86_64).
 
 Binaries are published on the [Releases](../../releases) page, built from the
 [mono/skia](https://github.com/mono/skia) SkiaSharp fork pinned in
@@ -16,6 +16,9 @@ Binaries are published on the [Releases](../../releases) page, built from the
 - `libSkiaSharp-linux.artifactbundle.zip` / `libHarfBuzzSharp-linux.artifactbundle.zip` — the
   same two libraries for Linux as SwiftPM artifact bundles ([SE-0482][se0482] `staticLibrary`
   artifacts, Swift 6.2 and later), one variant per architecture
+- `libSkiaSharp-windows.artifactbundle.zip` / `libHarfBuzzSharp-windows.artifactbundle.zip` — the
+  same two libraries for Windows (arm64, x86_64) as SwiftPM artifact bundles ([SE-0482][se0482]
+  `staticLibrary` artifacts, Swift 6.2 and later)
 - `skiasharp-linux-arm64.tar.gz` / `skiasharp-linux-x64.tar.gz` — the same static archives and
   headers again, with `lib/pkgconfig/{SkiaSharp,HarfBuzzSharp}.pc`, for build systems other
   than SwiftPM
@@ -38,6 +41,7 @@ to their own location.
 | `scripts/make-xcframework.sh` | Assemble the Apple slices (lipo'd into one fat library per platform) and headers into xcframeworks, then zip them. Rewrites `CHECKSUMS.txt`. |
 | `scripts/make-linux-bundle.sh` | Package the Linux slices as pkg-config tarballs. Appends to `CHECKSUMS.txt`, so run it after `make-xcframework.sh`. |
 | `scripts/make-linux-artifactbundle.sh` | Repackage those tarballs as SwiftPM artifact bundles (one per library, both architectures as variants). Reads `dist/skiasharp-linux-*.tar.gz`, so run it after `make-linux-bundle.sh`; `--dist <dir>` works on a published release's downloaded tarballs too. |
+| `scripts/make-windows-artifactbundle.sh` | Package the Windows slices (`windows-arm64`, `windows-x64`) as SwiftPM artifact bundles (one per library, both architectures as variants) and update `CHECKSUMS.txt`. |
 | `scripts/collect-licenses.sh` | Gather license texts of Skia and its third-party dependencies. |
 | `scripts/release.sh` | Publish the built zips and checksums as a GitHub release. Accepts `--draft`; refuses to run if `RELEASE_TAG` already has a release, or if `scripts/verify-release.sh` finds a problem with `dist/`. |
 | `scripts/check-lock.sh` | Validate `skia.lock`'s shape (sourceable, every variable but `HARFBUZZ_COMMIT` non-empty). Run standalone or from CI. |
@@ -47,7 +51,7 @@ to their own location.
 
 Supported slices: `iphoneos-arm64`, `iphonesimulator-arm64`, `iphonesimulator-x86_64`,
 `xros-arm64`, `xrsimulator-arm64`, `macosx-arm64`, `macosx-x86_64`, `maccatalyst-arm64`,
-`maccatalyst-x86_64`, `linux-arm64`, `linux-x64`.
+`maccatalyst-x86_64`, `linux-arm64`, `linux-x64`, `windows-arm64`, `windows-x64`.
 
 The Linux slices build in Docker (`docker/Dockerfile`). `linux-x64` on an Apple Silicon host
 runs under Docker Desktop's x86_64 emulation and takes several times longer than the
@@ -216,6 +220,42 @@ The `.pc` files carry the include path and the link line.
 The archives are raster-only (no GL, Vulkan, Metal or Graphite) and use fontconfig as the
 default font manager, so the consuming image needs `libfontconfig1` and some fonts
 installed; the `swift:*-noble` images ship both. FreeType is compiled in.
+
+### Windows
+
+The Windows libraries are published as SwiftPM artifact bundles ([SE-0482][se0482]
+`staticLibrary` artifacts, Swift 6.2 and later):
+
+```swift
+.binaryTarget(name: "libSkiaSharp-windows", url: "…/libSkiaSharp-windows.artifactbundle.zip", checksum: "…"),
+.binaryTarget(name: "libHarfBuzzSharp-windows", url: "…/libHarfBuzzSharp-windows.artifactbundle.zip", checksum: "…"),
+```
+
+Each bundle holds one `staticLibrary` artifact with two variants — `windows-arm64/*.lib`
+for `aarch64-unknown-windows-msvc` and `windows-x64/*.lib` for
+`x86_64-unknown-windows-msvc` — and a shared `Headers/` directory with the same layout as
+the Apple xcframeworks and Linux bundles (`Headers/include/c/*.h`, `Headers/include/skb/*.h`,
+`Headers/harfbuzz/hb*.h`) and no `moduleMapPath`.
+
+The archives are compiled with `/MD` (matching Swift for Windows's dynamic release CRT) and
+`-DSK_C_API=` (plain static C symbols without `dllimport`/`dllexport`). They are raster-only
+(no GL, Vulkan, Direct3D, Dawn or ANGLE), use DirectWrite as the default font manager, and
+include XPS document support required by mono/skia's C API on Windows. Consuming targets
+link the Windows system libraries themselves:
+
+```swift
+linkerSettings: [
+  .linkedLibrary("dwrite", .when(platforms: [.windows])),
+  .linkedLibrary("fontsub", .when(platforms: [.windows])),
+  .linkedLibrary("ole32", .when(platforms: [.windows])),
+  .linkedLibrary("oleaut32", .when(platforms: [.windows])),
+  .linkedLibrary("uuid", .when(platforms: [.windows])),
+  .linkedLibrary("user32", .when(platforms: [.windows])),
+  .linkedLibrary("gdi32", .when(platforms: [.windows])),
+  .linkedLibrary("usp10", .when(platforms: [.windows])),
+  .linkedLibrary("advapi32", .when(platforms: [.windows])),
+]
+```
 
 ## License
 
