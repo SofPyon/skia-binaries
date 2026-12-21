@@ -111,18 +111,22 @@ find_python() {
 PYTHON_BIN="$(find_python)"
 
 echo "== Syncing dependencies (git-sync-deps) =="
-(
-  cd "${SKIA_DIR}"
-  GIT_SYNC_DEPS_QUIET=1 "${PYTHON_BIN}" tools/git-sync-deps
-)
-
-# On Windows, bin/fetch-gn fails on ARM64 because CIPD only ships windows-amd64 binaries.
-# scripts/build-windows-slice.py fetches the pinned gn.exe and ninja.exe revisions itself.
 case "$(uname -s)" in
   MINGW* | MSYS* | CYGWIN*)
-    echo "== Skipping bin/fetch-gn and bin/fetch-ninja on Windows (handled by build-windows-slice.py) =="
+    # tools/git-sync-deps runs bin/fetch-gn at the end, which 404s on Windows ARM64 because
+    # CIPD only publishes windows-amd64 gn binaries. Invoke git_sync_deps() directly here;
+    # scripts/build-windows-slice.py fetches the pinned gn.exe and ninja.exe revisions itself.
+    (
+      cd "${SKIA_DIR}"
+      "${PYTHON_BIN}" -c "import importlib.machinery, importlib.util; loader = importlib.machinery.SourceFileLoader('git_sync_deps', 'tools/git-sync-deps'); spec = importlib.util.spec_from_loader('git_sync_deps', loader); mod = importlib.util.module_from_spec(spec); loader.exec_module(mod); mod.git_sync_deps(mod.DEFAULT_DEPS_PATH, [], True, False)"
+    )
     ;;
   *)
+    (
+      cd "${SKIA_DIR}"
+      GIT_SYNC_DEPS_QUIET=1 "${PYTHON_BIN}" tools/git-sync-deps
+    )
+
     echo "== Fetching gn and ninja =="
     (
       cd "${SKIA_DIR}"
