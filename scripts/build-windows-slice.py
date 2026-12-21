@@ -401,8 +401,10 @@ def capture_vcvars_env(vs_root: Path, target_arch: str) -> dict[str, str]:
     host_machine = platform.machine().lower()
     host_tag = "arm64" if host_machine in ("arm64", "aarch64") else "amd64"
     vc_arg = host_tag if host_tag == target_arch else f"{host_tag}_{target_arch}"
-    cmd = f'call "{vcvarsall}" {vc_arg} >nul && set'
-    out = subprocess.check_output(["cmd", "/d", "/s", "/c", cmd], text=True, errors="replace")
+    with tempfile.TemporaryDirectory() as tmp:
+        bat = Path(tmp) / "vcvars_env.bat"
+        bat.write_text(f'@echo off\r\ncall "{vcvarsall}" {vc_arg} >nul\r\nset\r\n', encoding="utf-8")
+        out = subprocess.check_output(["cmd.exe", "/d", "/c", str(bat)], text=True, errors="replace")
     env: dict[str, str] = {}
     for line in out.splitlines():
         if "=" in line:
