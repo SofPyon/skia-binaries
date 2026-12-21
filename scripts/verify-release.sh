@@ -80,6 +80,7 @@ skip() {
 CLEANUP_DIR=""
 PLIST_LOOKUP_PY=""
 ELF_MACHINE_PY=""
+COFF_MACHINE_PY=""
 INFO_JSON_PY=""
 # SC2317/SC2329 are the same finding under different shellcheck versions: this is only ever
 # called indirectly, via the `trap ... EXIT` below.
@@ -95,6 +96,9 @@ cleanup() {
   fi
   if [ -n "${ELF_MACHINE_PY}" ]; then
     rm -f "${ELF_MACHINE_PY}"
+  fi
+  if [ -n "${COFF_MACHINE_PY}" ]; then
+    rm -f "${COFF_MACHINE_PY}"
   fi
   if [ -n "${INFO_JSON_PY}" ]; then
     rm -f "${INFO_JSON_PY}"
@@ -151,6 +155,8 @@ REQUIRED_ASSETS=(
   libHarfBuzzSharp.xcframework.zip
   libSkiaSharp-linux.artifactbundle.zip
   libHarfBuzzSharp-linux.artifactbundle.zip
+  libSkiaSharp-windows.artifactbundle.zip
+  libHarfBuzzSharp-windows.artifactbundle.zip
   skiasharp-linux-arm64.tar.gz
   skiasharp-linux-x64.tar.gz
   CHECKSUMS.txt
@@ -522,6 +528,144 @@ verify_linux_artifactbundle "libSkiaSharp-linux.artifactbundle.zip" "libSkiaShar
   "include/c/sk_types.h" "include/skb/skb_contourmeasure.h"
 echo "== Verifying libHarfBuzzSharp-linux.artifactbundle.zip =="
 verify_linux_artifactbundle "libHarfBuzzSharp-linux.artifactbundle.zip" "libHarfBuzzSharp" \
+  "harfbuzz/hb.h"
+
+# --- 10-11. Windows artifact bundles -----------------------------------------
+# Reads a Windows COFF static archive's machine type from the first COFF object member.
+COFF_MACHINE_PY="$(mktemp)"
+cat >"${COFF_MACHINE_PY}" <<'COFFPY'
+import struct
+import sys
+
+MACHINES = {0x8664: "x86_64", 0xAA64: "aarch64", 0x014C: "i386"}
+with open(sys.argv[1], "rb") as f:
+    data = f.read()
+if not data.startswith(b"!<arch>\n"):
+    sys.exit(0)
+pos = 8
+while pos + 60 <= len(data):
+    hdr = data[pos : pos + 60]
+    if hdr[58:60] != b"`\n":
+        break
+    name = hdr[0:16].decode("latin1").strip()
+    size = int(hdr[48:58].decode("ascii").strip())
+    body = data[pos + 60 : pos + 60 + size]
+    pos = pos + 60 + size + (size & 1)
+    if name in ("/", "//") or len(body) < 20:
+        continue
+    machine, sections = struct.unpack_from("<HH", body, 0)
+    if machine == 0 and sections == 0xFFFF and len(body) >= 56:
+        _, big_machine = struct.unpack_from("<HH", body, 4)
+        if big_machine in MACHINES:
+            print(MACHINES[big_machine])
+            sys.exit(0)
+        continue
+    if machine in MACHINES:
+        print(MACHINES[machine])
+        sys.exit(0)
+    print("unknown(0x%x)" % machine)
+    sys.exit(0)
+COFFPY
+
+verify_windows_artifactbundle() {
+  local zip_name="$1" identifier="$2" header_check
+  local zip_path="${DIST_DIR}/${zip_name}"
+  if [ ! -f "${zip_path}" ]; then
+    fail "cannot verify ${zip_name}: file missing"
+    return
+  fi
+  local bundle_name="${zip_name%.zip}"
+  local extract_dir
+  extract_dir="$(mktemp -d)"
+  if ! unzip -q "${zip_path}" -d "${extract_dir}"; then
+    fail "${zip_name}: failed to unzip"
+    rm -rf "${extract_dir}"
+    return
+  fi
+  local bundle_dir="${extract_dir}/${bundle_name}"
+  if [ ! -d "${bundle_dir}" ]; then
+    fail "${zip_name}: ${bundle_name} not found after unzip"
+    rm -rf "${extract_dir}"
+    return
+  fi
+
+  if find "${bundle_dir}" -name 'module.modulemap' | grep -q .; then
+    fail "${zip_name}: found a module.modulemap inside the bundle (must not ship one)"
+  else
+    pass "${zip_name}: no module.modulemap anywhere in the bundle"
+  fi
+
+  if [ ! -f "${bundle_dir}/info.json" ]; then
+    fail "${zip_name}: info.json missing"
+    rm -rf "${extract_dir}"
+    return
+  fi
+
+  local variants
+  if ! variants="$(python3 "${INFO_JSON_PY}" "${bundle_dir}/info.json" "${identifier}" 2>&1)"; then
+    fail "${zip_name}: info.json does not match the expected shape: ${variants}"
+    rm -rf "${extract_dir}"
+    return
+  fi
+  pass "${zip_name}: info.json declares one staticLibrary artifact '${identifier}' with no module map"
+
+  local seen_triples=()
+  while IFS=' ' read -r triple archive_path; do
+    [ -n "${triple}" ] || continue
+    seen_triples+=("${triple}")
+    local archive="${bundle_dir}/${archive_path}"
+    if [ ! -f "${archive}" ]; then
+      fail "${zip_name}: variant archive ${archive_path} missing"
+      continue
+    fi
+    local expected_arch="${triple%%-*}"
+    local actual_arch
+    actual_arch="$(python3 "${COFF_MACHINE_PY}" "${archive}")"
+    if [ "${actual_arch}" = "${expected_arch}" ]; then
+      pass "${zip_name} [${triple}]: ${archive_path} is ${actual_arch}"
+    else
+      fail "${zip_name} [${triple}]: ${archive_path} is '${actual_arch}', expected '${expected_arch}'"
+    fi
+  done <<<"${variants}"
+
+  local sorted_seen=""
+  if [ "${#seen_triples[@]}" -gt 0 ]; then
+    sorted_seen="$(printf '%s\n' "${seen_triples[@]}" | sort | tr '\n' ' ')"
+  fi
+  if [ "${sorted_seen}" = "aarch64-unknown-windows-msvc x86_64-unknown-windows-msvc " ]; then
+    pass "${zip_name}: variants cover both Windows triples"
+  else
+    fail "${zip_name}: variants cover '${sorted_seen}', expected 'aarch64-unknown-windows-msvc x86_64-unknown-windows-msvc '"
+  fi
+
+  for header_check in "${@:3}"; do
+    if [ -f "${bundle_dir}/Headers/${header_check}" ]; then
+      pass "${zip_name}: header at Headers/${header_check}"
+    else
+      fail "${zip_name}: missing Headers/${header_check}"
+    fi
+  done
+
+  if [ -f "${bundle_dir}/BUILD-INFO.txt" ]; then
+    local recorded_commit
+    recorded_commit="$(awk -F= '/^MONO_SKIA_COMMIT=/ { print $2 }' "${bundle_dir}/BUILD-INFO.txt")"
+    if [ "${recorded_commit}" = "${MONO_SKIA_COMMIT}" ]; then
+      pass "${zip_name}: BUILD-INFO.txt MONO_SKIA_COMMIT matches skia.lock"
+    else
+      fail "${zip_name}: BUILD-INFO.txt MONO_SKIA_COMMIT is '${recorded_commit}', skia.lock has '${MONO_SKIA_COMMIT}'"
+    fi
+  else
+    fail "${zip_name}: BUILD-INFO.txt missing"
+  fi
+
+  rm -rf "${extract_dir}"
+}
+
+echo "== Verifying libSkiaSharp-windows.artifactbundle.zip =="
+verify_windows_artifactbundle "libSkiaSharp-windows.artifactbundle.zip" "libSkiaSharp" \
+  "include/c/sk_types.h" "include/skb/skb_contourmeasure.h"
+echo "== Verifying libHarfBuzzSharp-windows.artifactbundle.zip =="
+verify_windows_artifactbundle "libHarfBuzzSharp-windows.artifactbundle.zip" "libHarfBuzzSharp" \
   "harfbuzz/hb.h"
 
 # --- summary -----------------------------------------------------------------

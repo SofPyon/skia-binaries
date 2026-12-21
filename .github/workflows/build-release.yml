@@ -51,7 +51,7 @@ jobs:
 
           ALL_SLICES=(iphoneos-arm64 iphonesimulator-arm64 iphonesimulator-x86_64 xros-arm64 \
             xrsimulator-arm64 macosx-arm64 macosx-x86_64 maccatalyst-arm64 maccatalyst-x86_64 \
-            linux-arm64 linux-x64)
+            linux-arm64 linux-x64 windows-arm64 windows-x64)
 
           INPUT="${SLICES_INPUT}"
           if [ "${INPUT}" = "all" ]; then
@@ -69,6 +69,8 @@ jobs:
             case "${slice}" in
               linux-arm64) runner="ubuntu-24.04-arm" ;;
               linux-x64) runner="ubuntu-24.04" ;;
+              windows-arm64) runner="windows-11-arm" ;;
+              windows-x64) runner="windows-2022" ;;
               iphoneos-arm64 | iphonesimulator-arm64 | iphonesimulator-x86_64 | xros-arm64 | \
                 xrsimulator-arm64 | macosx-arm64 | macosx-x86_64 | maccatalyst-arm64 | maccatalyst-x86_64)
                 runner="macos-15"
@@ -123,9 +125,17 @@ jobs:
           fi
 
       - name: Disk usage before build
+        shell: bash
         run: df -h
 
-      - run: scripts/fetch.sh
+      - name: Enable Git long paths on Windows
+        if: runner.os == 'Windows'
+        shell: bash
+        run: git config --global core.longpaths true
+
+      - name: Fetch Skia sources
+        shell: bash
+        run: scripts/fetch.sh
 
       - name: Build slice
         if: runner.os == 'macOS'
@@ -143,15 +153,32 @@ jobs:
           SLICE: ${{ matrix.slice }}
         run: scripts/docker-build-linux.sh "${SLICE}"
 
+      - name: Build slice (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        env:
+          SLICE: ${{ matrix.slice }}
+        run: scripts/build-slice.sh "${SLICE}"
+
       - name: Disk usage after build
+        shell: bash
         run: df -h
 
       - uses: actions/upload-artifact@v4
+        if: runner.os != 'Windows'
         with:
           name: slice-${{ matrix.slice }}
           path: work/skia/out/${{ matrix.slice }}/merged/*.a
           if-no-files-found: error
           # These only feed the assemble job in the same run; the release carries the results.
+          retention-days: 3
+
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          name: slice-${{ matrix.slice }}
+          path: work/skia/out/${{ matrix.slice }}/merged/*.lib
+          if-no-files-found: error
           retention-days: 3
 
   # Only meaningful with every slice built: make-xcframework.sh requires all 9 Apple slices, and
@@ -188,13 +215,14 @@ jobs:
           for dir in artifacts/slice-*; do
             slice="$(basename "${dir}" | sed 's/^slice-//')"
             mkdir -p "work/skia/out/${slice}/merged"
-            cp "${dir}"/*.a "work/skia/out/${slice}/merged/"
+            find "${dir}" -maxdepth 1 \( -name '*.a' -o -name '*.lib' \) -exec cp {} "work/skia/out/${slice}/merged/" \;
           done
 
       - run: scripts/make-xcframework.sh
       - run: scripts/make-linux-bundle.sh
       # Reads the tarballs make-linux-bundle.sh just wrote, so it has to follow it.
       - run: scripts/make-linux-artifactbundle.sh
+      - run: scripts/make-windows-artifactbundle.sh
       - run: scripts/collect-licenses.sh
       - run: scripts/verify-release.sh --dist dist
 
